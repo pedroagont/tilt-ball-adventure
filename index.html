@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tilt Ball Adventure</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        font-family: "Arial", sans-serif;
+        overflow: hidden;
+        touch-action: none;
+      }
+
+      #gameContainer {
+        width: 100vw;
+        height: 100vh;
+        position: relative;
+      }
+
+      #ui {
+        position: absolute;
+        top: 20px;
+        left: 20px;
+        z-index: 100;
+        color: white;
+        text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+      }
+
+      #score {
+        font-size: 24px;
+        font-weight: bold;
+        margin-bottom: 10px;
+      }
+
+      #instructions {
+        font-size: 16px;
+        max-width: 300px;
+        line-height: 1.4;
+      }
+
+      #permissionBtn {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: linear-gradient(45deg, #ff6b6b, #feca57);
+        border: none;
+        padding: 20px 40px;
+        font-size: 20px;
+        font-weight: bold;
+        color: white;
+        border-radius: 15px;
+        cursor: pointer;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+        transition: all 0.3s ease;
+        z-index: 200;
+      }
+
+      #permissionBtn:hover {
+        transform: translate(-50%, -50%) scale(1.05);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+      }
+
+      #permissionBtn:active {
+        transform: translate(-50%, -50%) scale(0.95);
+      }
+
+      .platform {
+        transition: all 0.3s ease;
+      }
+
+      @keyframes collectGem {
+        0% {
+          transform: scale(1) rotateY(0deg);
+        }
+        50% {
+          transform: scale(1.5) rotateY(180deg);
+        }
+        100% {
+          transform: scale(0) rotateY(360deg);
+        }
+      }
+
+      .collected {
+        animation: collectGem 0.5s ease-out;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="gameContainer">
+      <div id="ui">
+        <div id="score">Score: 0</div>
+        <div id="instructions">
+          Tilt your device to roll the ball!<br />
+          Collect gems and avoid falling off platforms!
+        </div>
+      </div>
+      <button id="permissionBtn">Start Tilt Adventure!</button>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+      let scene,
+        camera,
+        renderer,
+        ball,
+        platforms = [],
+        gems = [];
+      let deviceOrientation = { beta: 0, gamma: 0 };
+      let score = 0;
+      let gameStarted = false;
+      let ballVelocity = { x: 0, y: 0, z: 0 };
+
+      // Game settings
+      const GRAVITY = -0.02;
+      const FRICTION = 0.95;
+      const TILT_SENSITIVITY = 0.001;
+      const BALL_RADIUS = 0.5;
+
+      function init() {
+        // Create scene
+        scene = new THREE.Scene();
+        scene.fog = new THREE.Fog(0x667eea, 50, 200);
+
+        // Create camera
+        camera = new THREE.PerspectiveCamera(
+          75,
+          window.innerWidth / window.innerHeight,
+          0.1,
+          1000
+        );
+        camera.position.set(0, 20, 20);
+        camera.lookAt(0, 0, 0);
+
+        // Create renderer
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0x667eea, 0);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        document
+          .getElementById("gameContainer")
+          .appendChild(renderer.domElement);
+
+        // Create lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(20, 30, 10);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        scene.add(directionalLight);
+
+        // Create ball
+        createBall();
+
+        // Create platforms and gems
+        createLevel();
+
+        // Handle window resize
+        window.addEventListener("resize", onWindowResize);
+      }
+
+      function createBall() {
+        const ballGeometry = new THREE.SphereGeometry(BALL_RADIUS, 32, 32);
+        const ballMaterial = new THREE.MeshPhongMaterial({
+          color: 0xff6b6b,
+          shininess: 100,
+          specular: 0x222222,
+        });
+        ball = new THREE.Mesh(ballGeometry, ballMaterial);
+        ball.position.set(0, 10, 0);
+        ball.castShadow = true;
+        scene.add(ball);
+      }
+
+      function createLevel() {
+        // Create main platform
+        createPlatform(0, 0, 0, 10, 0.5, 10, 0x4ecdc4);
+
+        // Create floating platforms
+        const platformPositions = [
+          { x: 15, y: -2, z: 5, w: 8, h: 0.5, d: 8, color: 0x45b7d1 },
+          { x: -12, y: -4, z: -8, w: 6, h: 0.5, d: 6, color: 0x96ceb4 },
+          { x: 8, y: -6, z: -15, w: 10, h: 0.5, d: 6, color: 0xfeca57 },
+          { x: -15, y: -8, z: 10, w: 7, h: 0.5, d: 7, color: 0xff9ff3 },
+          { x: 0, y: -10, z: 25, w: 12, h: 0.5, d: 8, color: 0xa8e6cf },
+        ];
+
+        platformPositions.forEach((p) => {
+          createPlatform(p.x, p.y, p.z, p.w, p.h, p.d, p.color);
+        });
+
+        // Create gems
+        const gemPositions = [
+          { x: 5, y: 2, z: 3 },
+          { x: 15, y: 0, z: 5 },
+          { x: -12, y: -2, z: -8 },
+          { x: 8, y: -4, z: -15 },
+          { x: -15, y: -6, z: 10 },
+          { x: 0, y: -8, z: 25 },
+        ];
+
+        gemPositions.forEach((pos) => {
+          createGem(pos.x, pos.y, pos.z);
+        });
+      }
+
+      function createPlatform(x, y, z, width, height, depth, color) {
+        const geometry = new THREE.BoxGeometry(width, height, depth);
+        const material = new THREE.MeshPhongMaterial({
+          color: color,
+          shininess: 50,
+        });
+        const platform = new THREE.Mesh(geometry, material);
+        platform.position.set(x, y, z);
+        platform.receiveShadow = true;
+        platform.userData = { type: "platform", width, height, depth };
+        platforms.push(platform);
+        scene.add(platform);
+      }
+
+      function createGem(x, y, z) {
+        const geometry = new THREE.OctahedronGeometry(0.8);
+        const material = new THREE.MeshPhongMaterial({
+          color: 0xffff00,
+          shininess: 100,
+          transparent: true,
+          opacity: 0.8,
+        });
+        const gem = new THREE.Mesh(geometry, material);
+        gem.position.set(x, y, z);
+        gem.userData = { type: "gem", collected: false };
+        gems.push(gem);
+        scene.add(gem);
+      }
+
+      function requestDeviceOrientation() {
+        if (
+          typeof DeviceOrientationEvent !== "undefined" &&
+          typeof DeviceOrientationEvent.requestPermission === "function"
+        ) {
+            DeviceOrientationEvent.requestPermission()
+            .then((response) => {
+              if (response === "granted") {
+                addOrientationListener();
+                startGame();
+              } else {
+                alert(
+                  "Device orientation permission denied. Using fallback controls."
+                );
+                startGame();
+              }
+            })
+            .catch(console.error);
+        } else {
+          addOrientationListener();
+          startGame();
+        }
+      }
+
+      function addOrientationListener() {
+        window.addEventListener("deviceorientation", handleOrientation);
+      }
+
+      function handleOrientation(event) {
+        if (gameStarted) {
+          deviceOrientation.beta = event.beta || 0; // front-to-back tilt
+          deviceOrientation.gamma = event.gamma || 0; // left-to-right tilt
+        }
+      }
+
+      function startGame() {
+        document.getElementById("permissionBtn").style.display = "none";
+        gameStarted = true;
+        animate();
+      }
+
+      function updateBall() {
+        if (!gameStarted) return;
+
+        // Apply device orientation to ball movement
+        const tiltX = deviceOrientation.gamma * TILT_SENSITIVITY;
+        const tiltZ = deviceOrientation.beta * TILT_SENSITIVITY;
+
+        ballVelocity.x += tiltX;
+        ballVelocity.z += tiltZ;
+        ballVelocity.y += GRAVITY;
+
+        // Apply friction
+        ballVelocity.x *= FRICTION;
+        ballVelocity.z *= FRICTION;
+
+        // Update ball position
+        ball.position.x += ballVelocity.x;
+        ball.position.y += ballVelocity.y;
+        ball.position.z += ballVelocity.z;
+
+        // Check platform collisions
+        let onPlatform = false;
+        platforms.forEach((platform) => {
+          const pos = platform.position;
+          const userData = platform.userData;
+
+          if (
+            ball.position.x >= pos.x - userData.width / 2 &&
+            ball.position.x <= pos.x + userData.width / 2 &&
+            ball.position.z >= pos.z - userData.depth / 2 &&
+            ball.position.z <= pos.z + userData.depth / 2 &&
+            ball.position.y <= pos.y + userData.height / 2 + BALL_RADIUS &&
+            ball.position.y >= pos.y + userData.height / 2 - 1
+          ) {
+            ball.position.y = pos.y + userData.height / 2 + BALL_RADIUS;
+            ballVelocity.y = 0;
+            onPlatform = true;
+          }
+        });
+
+        // Reset if ball falls too low
+        if (ball.position.y < -50) {
+          resetBall();
+        }
+
+        // Check gem collisions
+        gems.forEach((gem) => {
+          if (!gem.userData.collected) {
+            const distance = ball.position.distanceTo(gem.position);
+            if (distance < 2) {
+              collectGem(gem);
+            }
+          }
+        });
+
+        // Rotate ball based on movement
+        ball.rotation.x += ballVelocity.z * 2;
+        ball.rotation.z -= ballVelocity.x * 2;
+
+        // Update camera to follow ball
+        camera.position.x = ball.position.x * 0.3;
+        camera.position.z = ball.position.z * 0.3 + 20;
+        camera.lookAt(ball.position);
+      }
+
+      function collectGem(gem) {
+        gem.userData.collected = true;
+        gem.classList?.add("collected");
+
+        // Animate gem collection
+        const startScale = gem.scale.clone();
+        const animate = () => {
+          gem.scale.multiplyScalar(0.9);
+          gem.rotation.y += 0.2;
+          if (gem.scale.x > 0.1) {
+            requestAnimationFrame(animate);
+          } else {
+            scene.remove(gem);
+          }
+        };
+        animate();
+
+        score += 100;
+        updateScore();
+      }
+
+      function updateScore() {
+        document.getElementById("score").textContent = `Score: 
+${score}`;
+      }
+
+      function resetBall() {
+        ball.position.set(0, 10, 0);
+        ballVelocity = { x: 0, y: 0, z: 0 };
+      }
+
+      function animateGems() {
+        gems.forEach((gem, index) => {
+          if (!gem.userData.collected) {
+            gem.rotation.y += 0.02;
+            gem.position.y += Math.sin(Date.now() * 0.001 + index) * 0.01;
+          }
+        });
+      }
+
+      function animate() {
+        if (!gameStarted) return;
+
+        requestAnimationFrame(animate);
+
+        updateBall();
+        animateGems();
+
+        renderer.render(scene, camera);
+      }
+
+      function onWindowResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+
+      // Initialize game
+      init();
+
+      // Add event listener for start button
+      document
+        .getElementById("permissionBtn")
+        .addEventListener("click", requestDeviceOrientation);
+
+      // Fallback keyboard controls for testing on desktop
+      document.addEventListener("keydown", (event) => {
+        if (!gameStarted) return;
+
+        const force = 0.05;
+        switch (event.key) {
+          case "ArrowLeft":
+          case "a":
+            ballVelocity.x -= force;
+            break;
+          case "ArrowRight":
+          case "d":
+            ballVelocity.x += force;
+            break;
+          case "ArrowUp":
+          case "w":
+            ballVelocity.z -= force;
+            break;
+          case "ArrowDown":
+          case "s":
+            ballVelocity.z += force;
+            break;
+          case " ":
+            event.preventDefault();
+            if (ball.position.y <= 5) {
+              ballVelocity.y = 0.3;
+            }
+            break;
+          case "r":
+            resetBall();
+            break;
+        }
+      });
+
+      // Add touch controls for mobile fallback
+      let touchStartX, touchStartY;
+
+      renderer.domElement.addEventListener("touchstart", (e) => {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      });
+
+      renderer.domElement.addEventListener("touchmove", (e) => {
+        e.preventDefault();
+        if (!gameStarted) return;
+
+        const touchX = e.touches[0].clientX;
+        const touchY = e.touches[0].clientY;
+
+        const deltaX = (touchX - touchStartX) * 0.0001;
+        const deltaY = (touchY - touchStartY) * 0.0001;
+
+        ballVelocity.x += deltaX;
+        ballVelocity.z += deltaY;
+      });
+    </script>
+  </body>
+</html>
